@@ -26,10 +26,10 @@ struct Player: Identifiable, Codable, Equatable {
 
 struct Cell { var player: Int; var row: Int }
 
-let felt = Color(red: 0.04, green: 0.22, blue: 0.17)
-let deep = Color(red: 0.02, green: 0.12, blue: 0.10)
-let ivory = Color(red: 0.97, green: 0.95, blue: 0.89)
-let gold = Color(red: 0.85, green: 0.70, blue: 0.38)
+let felt = Color(red: 0.09, green: 0.24, blue: 0.45)
+let deep = Color(red: 0.04, green: 0.09, blue: 0.20)
+let ivory = Color(red: 0.96, green: 0.97, blue: 0.99)
+let gold = Color(red: 0.55, green: 0.78, blue: 1.00)
 let crimson = Color(red: 0.78, green: 0.14, blue: 0.20)
 let suits = ["\u{2660}\u{FE0E}", "\u{2665}\u{FE0E}", "\u{2663}\u{FE0E}", "\u{2666}\u{FE0E}"]
 
@@ -47,7 +47,9 @@ struct BoardView: View {
         return (1...6).map { Player(name: "P\($0)") }
     }
 
-    var rows: Int { max(15, (players.map { $0.moves.count }.max() ?? 0) + 3) }
+    @AppStorage("rowCount") private var rowCount = 15
+    var usedRows: Int { players.map { $0.moves.count }.max() ?? 0 }
+    var rows: Int { max(rowCount, usedRows) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -92,6 +94,7 @@ struct BoardView: View {
     }
 
     var toolbar: some View {
+        VStack(spacing: 8) {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Tris Yongka Joker")
@@ -100,14 +103,24 @@ struct BoardView: View {
                 Text("Papan skor").font(.subheadline).opacity(0.7)
             }
             Spacer()
+            Button("Game baru") { confirmReset = true }
+                .buttonStyle(.bordered)
+        }
+        HStack(spacing: 24) {
             Stepper("\(players.count) pemain", onIncrement: {
                 if players.count < 8 { players.append(Player(name: "P\(players.count + 1)")) }
             }, onDecrement: {
                 if players.count > 2 { players.removeLast() }
             })
             .fixedSize()
-            Button("Game baru") { confirmReset = true }
-                .buttonStyle(.bordered)
+            Stepper("\(rows) baris", onIncrement: {
+                if rows < 100 { rowCount = rows + 1 }
+            }, onDecrement: {
+                if rows > max(5, usedRows) { rowCount = rows - 1 }
+            })
+            .fixedSize()
+            Spacer()
+        }
         }
         .padding()
     }
