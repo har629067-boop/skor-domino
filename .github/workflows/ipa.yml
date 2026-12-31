@@ -1,0 +1,20 @@
+name: Build IPA
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - run: >
+          xcodebuild -project SkorDomino.xcodeproj -target SkorDomino
+          -configuration Release -sdk iphoneos
+          CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build" build
+      - run: |
+          mkdir Payload
+          cp -R build/Release-iphoneos/SkorDomino.app Payload/
+          zip -r SkorDomino.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SkorDomino-ipa
+          path: SkorDomino.ipa
