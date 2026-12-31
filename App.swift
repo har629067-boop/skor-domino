@@ -15,7 +15,6 @@ struct Player: Identifiable, Codable, Equatable {
     var marks: Set<Int> = []     // baris bertanda x
 
     func total(_ row: Int) -> Int {
-        if row < 0 { return 0 }
         moves.prefix(row + 1).compactMap { $0 }.reduce(0, +)
     }
     func text(_ row: Int) -> String {
