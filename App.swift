@@ -126,23 +126,32 @@ struct BoardView: View {
         let i = players.firstIndex { $0.id == player.wrappedValue.id } ?? 0
         let suit = suits[i % 4]
         let color = i % 2 == 1 ? crimson : deep
+        let place = rank(player.wrappedValue)
         return VStack(spacing: 2) {
+            Text(place)
+                .font(.system(size: 28, weight: .heavy, design: .serif))
+                .foregroundColor(place == "1" ? crimson : deep)
             Text(suit).font(.title2).foregroundColor(color)
             TextField("Nama", text: player.name)
                 .font(.headline)
                 .textInputAutocapitalization(.characters)
                 .foregroundColor(deep)
-            TextField("–", text: player.tag)
-                .font(.subheadline)
-                .foregroundColor(color)
         }
         .multilineTextAlignment(.center)
         .padding(.vertical, 8)
-        .background(ivory)
+        .background(place == "1" ? gold : ivory)
         .environment(\.colorScheme, .light)
         .cornerRadius(10)
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(gold, lineWidth: 1.5))
         .padding(.horizontal, 4)
+    }
+
+    // Peringkat: total tertinggi = 1, total sama = peringkat sama
+    func rank(_ player: Player) -> String {
+        if players.allSatisfy({ $0.moves.isEmpty }) { return "–" }
+        let mine = player.total(player.moves.count - 1)
+        let higher = players.filter { $0.total($0.moves.count - 1) > mine }.count
+        return "\(higher + 1)"
     }
 
     func line(_ row: Int, _ width: CGFloat) -> some View {
