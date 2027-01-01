@@ -47,17 +47,10 @@ var felt: Color { [rgb(0.09, 0.24, 0.45), rgb(0.04, 0.28, 0.20), rgb(0.16, 0.14,
 var deep: Color { [rgb(0.04, 0.09, 0.20), rgb(0.02, 0.12, 0.10), rgb(0.04, 0.04, 0.04)][theme] }
 var gold: Color { [rgb(0.55, 0.78, 1.00), rgb(0.85, 0.70, 0.38), rgb(0.95, 0.76, 0.30)][theme] }
 let ivory = Color(red: 0.96, green: 0.97, blue: 0.99)
-let medals = [
-    "1": rgb(1.00, 0.82, 0.25),   // emas
-    "2": rgb(0.78, 0.82, 0.88),   // perak
-    "3": rgb(0.90, 0.58, 0.32),   // perunggu
-    "4": rgb(0.45, 0.85, 0.50),   // hijau
-    "5": rgb(0.40, 0.75, 1.00),   // biru
-    "6": rgb(0.74, 0.60, 1.00),   // ungu
-    "7": rgb(1.00, 0.60, 0.80),   // merah muda
-    "8": rgb(1.00, 0.45, 0.42)    // merah
-]
-let crimson = Color(red: 0.78, green: 0.14, blue: 0.20)
+// Warna kartu juara 1, 2, 3: emas, perak, perunggu
+let medals = ["1": rgb(1.00, 0.82, 0.30), "2": rgb(0.80, 0.83, 0.87), "3": rgb(0.86, 0.60, 0.38)]
+// Warna angka juara 1, 2, 3: merah, kuning, hijau
+let numberColors = ["1": rgb(0.80, 0.08, 0.14), "2": rgb(0.82, 0.62, 0.00), "3": rgb(0.00, 0.40, 0.16)]
 
 struct BoardView: View {
     @State private var players = BoardView.load()
@@ -219,7 +212,7 @@ struct BoardView: View {
                 .scaleEffect(place == "1" ? 1 : 0.1)
             Text(place)
                 .font(.system(size: 28, weight: .heavy, design: .serif))
-                .foregroundColor(place == "1" ? crimson : deep)
+                .foregroundColor(numberColors[place] ?? deep)
             TextField("Nama", text: player.name)
                 .font(.headline)
                 .textInputAutocapitalization(.characters)
@@ -266,7 +259,7 @@ struct BoardView: View {
             .monospacedDigit()
             .foregroundColor(marked ? Color.orange : ivory)
             .frame(width: width, height: 44)
-            .background(active ? gold.opacity(0.45) : (medals[rank(players[p])]?.opacity(0.16) ?? Color.clear))
+            .background(active ? gold.opacity(0.3) : Color.clear)
             .overlay(Rectangle().fill(gold.opacity(0.18)).frame(width: 1), alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { select(this) }
@@ -310,9 +303,9 @@ struct BoardView: View {
             HStack(spacing: 6) {
                 key("A−", height: 30) { calcScale = max(0.6, calcScale - 0.1) }
                 key("A+", height: 30) { calcScale = min(1.3, calcScale + 0.1) }
-                key(calcMini ? "Buka" : "Kecilkan", height: 30) { calcMini.toggle() }
+                key(calcMini ? "Open" : "Close", height: 30) { calcMini.toggle() }
                 key("Reset", height: 30) { resetCalculator() }
-                key("✕", height: 30) { closeCalculator(saving: false) }
+                key("X", height: 30) { closeCalculator(saving: false) }
             }
 
             if !calcMini {
@@ -428,14 +421,11 @@ struct BoardView: View {
                 Text("\(player.total(player.moves.count - 1))")
                     .font(.system(size: 28, weight: .heavy, design: .rounded))
                     .monospacedDigit()
-                    .frame(width: width - 8, height: 42)
-                    .background(medals[rank(player)] ?? ivory)
-                    .cornerRadius(8)
-                    .padding(.horizontal, 4)
+                    .frame(width: width)
             }
         }
         .foregroundColor(deep)
-        .padding(.vertical, 6)
+        .padding(.vertical, 10)
         .background(gold)
         .cornerRadius(12)
     }
@@ -520,7 +510,7 @@ extension BoardView {
                 Button("Isi ronde") { roundInput = [:]; panel = .round }
                     .buttonStyle(.borderedProminent)
                 Button("Riwayat") { panel = .history }
-                Button("Reset kalkulasi") { resetCalculator() }
+                Button("Reset kalkulator") { resetCalculator() }
                 Picker("Tema", selection: $themeChoice) {
                     ForEach(0..<3, id: \.self) { Text(themeNames[$0]).tag($0) }
                 }
