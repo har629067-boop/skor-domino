@@ -47,7 +47,16 @@ var felt: Color { [rgb(0.09, 0.24, 0.45), rgb(0.04, 0.28, 0.20), rgb(0.16, 0.14,
 var deep: Color { [rgb(0.04, 0.09, 0.20), rgb(0.02, 0.12, 0.10), rgb(0.04, 0.04, 0.04)][theme] }
 var gold: Color { [rgb(0.55, 0.78, 1.00), rgb(0.85, 0.70, 0.38), rgb(0.95, 0.76, 0.30)][theme] }
 let ivory = Color(red: 0.96, green: 0.97, blue: 0.99)
-let medals = ["1": rgb(1.00, 0.82, 0.30), "2": rgb(0.80, 0.83, 0.87), "3": rgb(0.86, 0.60, 0.38)]
+let medals = [
+    "1": rgb(1.00, 0.82, 0.25),   // emas
+    "2": rgb(0.78, 0.82, 0.88),   // perak
+    "3": rgb(0.90, 0.58, 0.32),   // perunggu
+    "4": rgb(0.45, 0.85, 0.50),   // hijau
+    "5": rgb(0.40, 0.75, 1.00),   // biru
+    "6": rgb(0.74, 0.60, 1.00),   // ungu
+    "7": rgb(1.00, 0.60, 0.80),   // merah muda
+    "8": rgb(1.00, 0.45, 0.42)    // merah
+]
 let crimson = Color(red: 0.78, green: 0.14, blue: 0.20)
 
 struct BoardView: View {
@@ -56,6 +65,8 @@ struct BoardView: View {
     @State private var drag = CGSize.zero
     @State private var dragStart = CGSize.zero
     @State private var input = ""
+    @AppStorage("calcScale") private var calcScale = 1.0
+    @AppStorage("calcMini") private var calcMini = false
     @State private var confirmReset = false
 
     static func load() -> [Player] {
@@ -79,7 +90,7 @@ struct BoardView: View {
     @AppStorage("theme") private var themeChoice = 0
 
     var isComplete: Bool {
-        return players.allSatisfy { $0.moves.count >= rows && $0.moves[rows - 1] != nil }
+        return players.allSatisfy { $0.moves.count >= rows && ($0.moves[rows - 1] != nil || $0.marks.contains(rows - 1)) }
     }
     var winners: [Player] { players.filter { rank($0) == "1" } }
 
@@ -100,7 +111,7 @@ struct BoardView: View {
                             LazyVStack(spacing: 0) {
                                 ForEach(0..<rows, id: \.self) { line($0, width) }
                                 // ruang agar baris bawah bisa digulir ke atas kalkulator
-                                if cell != nil { Color.clear.frame(height: 420) }
+                                if cell != nil { Color.clear.frame(height: calcMini ? 130 : 440 * CGFloat(calcScale)) }
                             }
                         }
                         footer(width)
@@ -157,7 +168,7 @@ struct BoardView: View {
                 Text("PAPAN SCOR")
                     .font(.system(.title, design: .serif).bold())
                     .foregroundColor(gold)
-                Text("MADE BY CLOUDE Ai / Riko Project").font(.subheadline).opacity(0.7)
+                Text("MADE BY CLOUDE Ai / Beta Project Rian").font(.subheadline).opacity(0.7)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 8) {
@@ -255,7 +266,7 @@ struct BoardView: View {
             .monospacedDigit()
             .foregroundColor(marked ? Color.orange : ivory)
             .frame(width: width, height: 44)
-            .background(active ? gold.opacity(0.3) : Color.clear)
+            .background(active ? gold.opacity(0.45) : (medals[rank(players[p])]?.opacity(0.16) ?? Color.clear))
             .overlay(Rectangle().fill(gold.opacity(0.18)).frame(width: 1), alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { select(this) }
@@ -289,7 +300,6 @@ struct BoardView: View {
                 Text(input.isEmpty ? "0" : input)
                     .font(.system(size: 30, weight: .heavy, design: .rounded))
                     .foregroundColor(gold)
-                Button { closeCalculator(saving: false) } label: { Image(systemName: "xmark") }
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(coordinateSpace: .global)
@@ -297,6 +307,15 @@ struct BoardView: View {
                                            height: dragStart.height + $0.translation.height) }
                 .onEnded { _ in dragStart = drag })
 
+            HStack(spacing: 6) {
+                key("A−", height: 30) { calcScale = max(0.6, calcScale - 0.1) }
+                key("A+", height: 30) { calcScale = min(1.3, calcScale + 0.1) }
+                key(calcMini ? "Buka" : "Kecilkan", height: 30) { calcMini.toggle() }
+                key("Reset", height: 30) { resetCalculator() }
+                key("✕", height: 30) { closeCalculator(saving: false) }
+            }
+
+            if !calcMini {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 5) {
                 ForEach(quickValues, id: \.self) { n in
                     key(n > 0 ? "+\(n)" : "\(n)", height: 32,
@@ -305,6 +324,7 @@ struct BoardView: View {
                         closeCalculator(saving: true)
                     }
                 }
+                key("-×", height: 32, color: Color.orange.opacity(0.55)) { noScore() }
             }
 
             Divider()
@@ -322,6 +342,7 @@ struct BoardView: View {
                 key("Hapus") { clear(); closeCalculator(saving: false) }
                 key("OK", color: gold.opacity(0.6)) { closeCalculator(saving: true) }
             }
+            }
         }
         .padding(12)
         .frame(maxWidth: 360)
@@ -330,7 +351,26 @@ struct BoardView: View {
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(gold, lineWidth: 1.5))
         .shadow(radius: 12)
         .padding(8)
+        .scaleEffect(CGFloat(calcScale), anchor: .bottom)
         .offset(drag)
+    }
+
+    // Kembalikan posisi dan ukuran bawaan
+    func resetCalculator() {
+        drag = .zero
+        dragStart = .zero
+        calcScale = 1
+        calcMini = false
+    }
+
+    // Tidak punya angka: langsung terisi "– ×" tanpa OK
+    func noScore() {
+        guard let c = cell, c.player < players.count else { return }
+        snapshot()
+        pad(c)
+        players[c.player].moves[c.row] = nil
+        players[c.player].marks.insert(c.row)
+        closeCalculator(saving: false)
     }
 
     func key(_ label: String, height: CGFloat = 40, color: Color = Color.white.opacity(0.12),
@@ -388,11 +428,14 @@ struct BoardView: View {
                 Text("\(player.total(player.moves.count - 1))")
                     .font(.system(size: 28, weight: .heavy, design: .rounded))
                     .monospacedDigit()
-                    .frame(width: width)
+                    .frame(width: width - 8, height: 42)
+                    .background(medals[rank(player)] ?? ivory)
+                    .cornerRadius(8)
+                    .padding(.horizontal, 4)
             }
         }
         .foregroundColor(deep)
-        .padding(.vertical, 10)
+        .padding(.vertical, 6)
         .background(gold)
         .cornerRadius(12)
     }
@@ -406,6 +449,7 @@ struct BoardView: View {
         guard let c = cell, c.player < players.count, let value = Int(text), abs(value) <= 100_000 else { return }
         snapshot()
         pad(c)
+        if players[c.player].moves[c.row] == nil { players[c.player].marks.remove(c.row) }
         let relative = text.hasPrefix("+") || text.hasPrefix("-")
         let before = players[c.player].total(c.row - 1)
         players[c.player].moves[c.row] = relative ? value : value - before
@@ -476,6 +520,7 @@ extension BoardView {
                 Button("Isi ronde") { roundInput = [:]; panel = .round }
                     .buttonStyle(.borderedProminent)
                 Button("Riwayat") { panel = .history }
+                Button("Reset kalkulasi") { resetCalculator() }
                 Picker("Tema", selection: $themeChoice) {
                     ForEach(0..<3, id: \.self) { Text(themeNames[$0]).tag($0) }
                 }
