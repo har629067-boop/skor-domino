@@ -154,10 +154,10 @@ struct BoardView: View {
         VStack(spacing: 8) {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Tris Yongka Joker")
+                Text("PAPAN SCOR")
                     .font(.system(.title, design: .serif).bold())
                     .foregroundColor(gold)
-                Text("Papan skor").font(.subheadline).opacity(0.7)
+                Text("MADE BY CLOUDE Ai / Riko Project").font(.subheadline).opacity(0.7)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 8) {
