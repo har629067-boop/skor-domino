@@ -1,4 +1,6 @@
 import SwiftUI
+import AVFoundation
+import Charts
 
 @main
 struct DominoApp: App {
@@ -24,12 +26,20 @@ struct Player: Identifiable, Codable, Equatable {
     }
 }
 
+struct Match: Codable { var date: Date; var winners: [String]; var score: Int }
+struct Snapshot { var players: [Player]; var matches: [Match] }
+enum Panel: Identifiable { case cell, round, chart, history; var id: Self { self } }
+
 struct Cell { var player: Int; var row: Int }
 
-let felt = Color(red: 0.09, green: 0.24, blue: 0.45)
-let deep = Color(red: 0.04, green: 0.09, blue: 0.20)
+let themeNames = ["Biru", "Hijau felt", "Hitam emas"]
+var theme: Int { min(2, max(0, UserDefaults.standard.integer(forKey: "theme"))) }
+func rgb(_ r: Double, _ g: Double, _ b: Double) -> Color { Color(red: r, green: g, blue: b) }
+var felt: Color { [rgb(0.09, 0.24, 0.45), rgb(0.04, 0.28, 0.20), rgb(0.16, 0.14, 0.11)][theme] }
+var deep: Color { [rgb(0.04, 0.09, 0.20), rgb(0.02, 0.12, 0.10), rgb(0.04, 0.04, 0.04)][theme] }
+var gold: Color { [rgb(0.55, 0.78, 1.00), rgb(0.85, 0.70, 0.38), rgb(0.95, 0.76, 0.30)][theme] }
 let ivory = Color(red: 0.96, green: 0.97, blue: 0.99)
-let gold = Color(red: 0.55, green: 0.78, blue: 1.00)
+let medals = ["1": rgb(1.00, 0.82, 0.30), "2": rgb(0.80, 0.83, 0.87), "3": rgb(0.86, 0.60, 0.38)]
 let crimson = Color(red: 0.78, green: 0.14, blue: 0.20)
 let suits = ["\u{2660}\u{FE0E}", "\u{2665}\u{FE0E}", "\u{2663}\u{FE0E}", "\u{2666}\u{FE0E}"]
 
@@ -47,6 +57,18 @@ struct BoardView: View {
         return (1...6).map { Player(name: "P\($0)") }
     }
 
+    @State private var showWinner = false
+    @State private var panel: Panel?
+    @State private var undoStack: [Snapshot] = []
+    @State private var roundInput: [UUID: String] = [:]
+    @State private var matches = BoardView.loadMatches()
+    @AppStorage("theme") private var themeChoice = 0
+
+    var isComplete: Bool {
+        return players.allSatisfy { $0.moves.count >= rows && $0.moves[rows - 1] != nil }
+    }
+    var winners: [Player] { players.filter { rank($0) == "1" } }
+
     @AppStorage("rowCount") private var rowCount = 15
     var usedRows: Int { players.map { $0.moves.count }.max() ?? 0 }
     var rows: Int { max(rowCount, usedRows) }
@@ -54,6 +76,7 @@ struct BoardView: View {
     var body: some View {
         VStack(spacing: 0) {
             toolbar
+            actions
             GeometryReader { geo in
                 let width = max(84, (geo.size.width - 52) / CGFloat(players.count))
                 ScrollView(.horizontal) {
@@ -69,23 +92,35 @@ struct BoardView: View {
                     .frame(height: geo.size.height)
                 }
             }
+            .id(themeChoice)
         }
         .foregroundColor(ivory)
         .background(RadialGradient(colors: [felt, deep], center: .center, startRadius: 40, endRadius: 800).ignoresSafeArea())
         .tint(gold)
-        .alert(title, isPresented: Binding(get: { cell != nil }, set: { if !$0 { cell = nil } })) {
-            TextField("25, +5, atau -3", text: $input)
-                .keyboardType(.numbersAndPunctuation)
-            Button("Simpan") { save() }
-            Button("Tanda ×") { toggleMark() }
-            Button("Kosongkan", role: .destructive) { clear() }
-            Button("Batal", role: .cancel) {}
-        } message: {
-            Text("Angka biasa = total baris ini. +/- = tambah atau kurang.")
+        .overlay {
+            if showWinner {
+                WinnerView(names: winners.map { $0.name }.joined(separator: " & "),
+                           score: winners.first.map { $0.total($0.moves.count - 1) } ?? 0) {
+                    showWinner = false
+                }
+            }
         }
+        .onChange(of: isComplete) { done in
+            showWinner = done
+            if done { Fanfare.play() }
+        }
+        .sheet(item: $panel) { which in
+            switch which {
+            case .cell: cellEditor
+            case .round: roundEditor
+            case .chart: chartView
+            case .history: historyView
+            }
+        }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .confirmationDialog("Hapus semua angka?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Hapus angka", role: .destructive) {
-                for i in players.indices { players[i].moves = []; players[i].marks = [] }
+                newGame()
             }
         }
         .onChange(of: players) { value in
@@ -141,6 +176,9 @@ struct BoardView: View {
         let color = i % 2 == 1 ? crimson : deep
         let place = rank(player.wrappedValue)
         return VStack(spacing: 2) {
+            Text(place == "1" ? "👑" : " ")
+                .font(.title)
+                .scaleEffect(place == "1" ? 1 : 0.1)
             Text(place)
                 .font(.system(size: 28, weight: .heavy, design: .serif))
                 .foregroundColor(place == "1" ? crimson : deep)
@@ -152,7 +190,8 @@ struct BoardView: View {
         }
         .multilineTextAlignment(.center)
         .padding(.vertical, 8)
-        .background(place == "1" ? gold : ivory)
+        .background(medals[place] ?? ivory)
+        .animation(.spring(response: 0.4, dampingFraction: 0.5), value: place)
         .environment(\.colorScheme, .light)
         .cornerRadius(10)
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(gold, lineWidth: 1.5))
@@ -186,6 +225,7 @@ struct BoardView: View {
         return Button {
             input = ""
             cell = Cell(player: p, row: row)
+            panel = .cell
         } label: {
             Text(players[p].text(row))
                 .font(.system(size: 22, weight: .semibold, design: .rounded))
@@ -225,6 +265,7 @@ struct BoardView: View {
     func save() {
         let text = input.replacingOccurrences(of: " ", with: "")
         guard let c = cell, let value = Int(text), abs(value) <= 100_000 else { return }
+        snapshot()
         pad(c)
         let relative = text.hasPrefix("+") || text.hasPrefix("-")
         let before = players[c.player].total(c.row - 1)
@@ -233,16 +274,250 @@ struct BoardView: View {
 
     func toggleMark() {
         guard let c = cell else { return }
+        snapshot()
         pad(c)
         players[c.player].marks.formSymmetricDifference([c.row])
     }
 
     func clear() {
         guard let c = cell, c.row < players[c.player].moves.count else { return }
+        snapshot()
         players[c.player].moves[c.row] = nil
         players[c.player].marks.remove(c.row)
         while let last = players[c.player].moves.last, last == nil {
             players[c.player].moves.removeLast()
         }
+    }
+}
+
+extension BoardView {
+    static func loadMatches() -> [Match] {
+        guard let data = UserDefaults.standard.data(forKey: "matches") else { return [] }
+        return (try? JSONDecoder().decode([Match].self, from: data)) ?? []
+    }
+    func storeMatches() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(matches), forKey: "matches")
+    }
+    func snapshot() {
+        undoStack.append(Snapshot(players: players, matches: matches))
+        if undoStack.count > 50 { undoStack.removeFirst() }
+    }
+    func undo() {
+        guard let last = undoStack.popLast() else { return }
+        players = last.players
+        matches = last.matches
+        storeMatches()
+    }
+    func newGame() {
+        snapshot()
+        if let first = winners.first, rank(first) == "1" {
+            let score = first.total(first.moves.count - 1)
+            matches.insert(Match(date: Date(), winners: winners.map { $0.name }, score: score), at: 0)
+            storeMatches()
+        }
+        for i in players.indices { players[i].moves = []; players[i].marks = [] }
+    }
+
+    var actions: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
+                Button("Isi ronde") { roundInput = [:]; panel = .round }
+                    .buttonStyle(.borderedProminent)
+                Button("Undo") { undo() }.disabled(undoStack.isEmpty)
+                Button("Grafik") { panel = .chart }
+                Button("Riwayat") { panel = .history }
+                Picker("Tema", selection: $themeChoice) {
+                    ForEach(0..<3, id: \.self) { Text(themeNames[$0]).tag($0) }
+                }
+            }
+            .buttonStyle(.bordered)
+            .padding(.horizontal)
+        }
+        .padding(.bottom, 8)
+    }
+
+    var cellEditor: some View {
+        VStack(spacing: 16) {
+            Text(title).font(.title2.bold())
+            TextField("25, +5, atau -3", text: $input)
+                .keyboardType(.numbersAndPunctuation)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { save(); panel = nil }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 10) {
+                ForEach(["+1", "+2", "+5", "+10", "-1", "-2", "-5", "-10"], id: \.self) { quick in
+                    Button { input = quick; save(); panel = nil } label: {
+                        Text(quick).font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                }
+            }
+            HStack(spacing: 12) {
+                Button("Simpan") { save(); panel = nil }.buttonStyle(.borderedProminent)
+                Button("Tanda ×") { toggleMark(); panel = nil }
+                Button("Kosongkan", role: .destructive) { clear(); panel = nil }
+                Button("Batal") { panel = nil }
+            }
+            Spacer()
+        }
+        .buttonStyle(.bordered)
+        .padding()
+    }
+
+    var roundEditor: some View {
+        NavigationStack {
+            List(players) { player in
+                HStack {
+                    Text(player.name).bold()
+                    Spacer()
+                    Text("\(player.total(player.moves.count - 1))").foregroundColor(.secondary)
+                    TextField("0", text: Binding(
+                        get: { roundInput[player.id] ?? "" },
+                        set: { roundInput[player.id] = $0 }))
+                        .keyboardType(.numbersAndPunctuation)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 90)
+                }
+            }
+            .navigationTitle("Ronde \(usedRows + 1)")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Batal") { panel = nil } }
+                ToolbarItem(placement: .confirmationAction) { Button("Simpan") { saveRound() } }
+            }
+        }
+    }
+
+    func saveRound() {
+        snapshot()
+        let row = usedRows
+        for i in players.indices {
+            while players[i].moves.count < row { players[i].moves.append(nil) }
+            let text = (roundInput[players[i].id] ?? "").replacingOccurrences(of: " ", with: "")
+            let value = Int(text) ?? 0
+            players[i].moves.append(min(100_000, max(-100_000, value)))
+        }
+        panel = nil
+    }
+
+    var chartView: some View {
+        VStack {
+            Text("Perkembangan skor").font(.title2.bold())
+            Chart {
+                ForEach(players) { player in
+                    ForEach(0..<player.moves.count, id: \.self) { row in
+                        LineMark(x: .value("Baris", row + 1), y: .value("Total", player.total(row)))
+                            .foregroundStyle(by: .value("Pemain", player.name))
+                    }
+                }
+            }
+            Button("Tutup") { panel = nil }.buttonStyle(.bordered)
+        }
+        .padding()
+    }
+
+    var historyView: some View {
+        let names = matches.flatMap { $0.winners }
+        let wins = Dictionary(names.map { ($0, 1) }, uniquingKeysWith: +)
+        let table = wins.sorted { $0.value > $1.value }
+        return NavigationStack {
+            List {
+                Section("Klasemen kemenangan") {
+                    ForEach(table, id: \.key) { item in
+                        HStack { Text(item.key); Spacer(); Text("\(item.value)×").bold() }
+                    }
+                }
+                Section("Riwayat") {
+                    ForEach(Array(matches.enumerated()), id: \.offset) { _, match in
+                        VStack(alignment: .leading) {
+                            Text("\(match.winners.joined(separator: " & ")) – \(match.score)")
+                            Text(match.date, style: .date).font(.caption)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Riwayat")
+            .toolbar { Button("Tutup") { panel = nil } }
+        }
+    }
+}
+
+struct WinnerView: View {
+    let names: String
+    let score: Int
+    let close: () -> Void
+    @State private var go = false
+    @State private var pieces = (0..<80).map { _ in
+        (x: Double.random(in: 0...1), delay: Double.random(in: 0...1.5), color: Int.random(in: 0...3))
+    }
+    let colors: [Color] = [.yellow, .red, .cyan, .white]
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black.opacity(0.75)
+                ForEach(pieces.indices, id: \.self) { i in
+                    Rectangle()
+                        .fill(colors[pieces[i].color])
+                        .frame(width: 9, height: 15)
+                        .rotationEffect(.degrees(go ? 720 : 0))
+                        .position(x: geo.size.width * pieces[i].x, y: go ? geo.size.height + 30 : -30)
+                        .animation(.linear(duration: 2.8).delay(pieces[i].delay)
+                            .repeatForever(autoreverses: false), value: go)
+                }
+                VStack(spacing: 12) {
+                    Text("🏆").font(.system(size: 90))
+                    Text("JUARA 1").font(.title2.bold()).foregroundColor(gold)
+                    Text(names).font(.system(size: 44, weight: .heavy, design: .serif))
+                        .multilineTextAlignment(.center)
+                    Text("\(score)").font(.system(size: 60, weight: .heavy, design: .rounded))
+                    Button("Tutup", action: close).buttonStyle(.borderedProminent)
+                }
+                .foregroundColor(ivory)
+                .padding(32)
+                .background(deep)
+                .cornerRadius(24)
+                .overlay(RoundedRectangle(cornerRadius: 24).stroke(gold, lineWidth: 2))
+                .scaleEffect(go ? 1 : 0.3)
+                .animation(.spring(response: 0.5, dampingFraction: 0.5), value: go)
+            }
+        }
+        .ignoresSafeArea()
+        .onAppear { go = true }
+    }
+}
+
+// Suara kemenangan dibuat lewat kode, tanpa file audio
+enum Fanfare {
+    static var player: AVAudioPlayer?
+
+    static func play() {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, options: .mixWithOthers)
+        player = try? AVAudioPlayer(data: wav())
+        player?.play()
+    }
+
+    static func wav() -> Data {
+        let rate = 22050
+        let notes: [(Double, Double)] = [(523.25, 0.15), (659.25, 0.15), (783.99, 0.15),
+                                         (1046.5, 0.35), (783.99, 0.15), (1046.5, 0.8)]
+        var samples: [Int16] = []
+        for (freq, length) in notes {
+            let count = Int(Double(rate) * length)
+            for n in 0..<count {
+                let t = Double(n) / Double(rate)
+                let fade = min(1.0, t * 100) * (1.0 - Double(n) / Double(count))
+                let wave = sin(2 * Double.pi * freq * t) + 0.3 * sin(4 * Double.pi * freq * t)
+                samples.append(Int16(wave * fade * 20000))
+            }
+        }
+        var data = Data()
+        func text(_ s: String) { data.append(contentsOf: Array(s.utf8)) }
+        func u32(_ v: Int) { withUnsafeBytes(of: UInt32(v).littleEndian) { data.append(contentsOf: $0) } }
+        func u16(_ v: Int) { withUnsafeBytes(of: UInt16(v).littleEndian) { data.append(contentsOf: $0) } }
+        text("RIFF"); u32(36 + samples.count * 2); text("WAVE")
+        text("fmt "); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16)
+        text("data"); u32(samples.count * 2)
+        for sample in samples {
+            withUnsafeBytes(of: sample.littleEndian) { data.append(contentsOf: $0) }
+        }
+        return data
     }
 }
