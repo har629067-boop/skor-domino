@@ -53,7 +53,8 @@ let crimson = Color(red: 0.78, green: 0.14, blue: 0.20)
 struct BoardView: View {
     @State private var players = BoardView.load()
     @State private var cell: Cell?
-    @FocusState private var focus: Cell?
+    @State private var drag = CGSize.zero
+    @State private var dragStart = CGSize.zero
     @State private var input = ""
     @State private var confirmReset = false
 
@@ -98,6 +99,8 @@ struct BoardView: View {
                         ScrollView {
                             LazyVStack(spacing: 0) {
                                 ForEach(0..<rows, id: \.self) { line($0, width) }
+                                // ruang agar baris bawah bisa digulir ke atas kalkulator
+                                if cell != nil { Color.clear.frame(height: 420) }
                             }
                         }
                         footer(width)
@@ -106,11 +109,13 @@ struct BoardView: View {
                 }
             }
             .id(themeChoice)
-            if focus != nil { editBar }
         }
         .foregroundColor(ivory)
         .background(RadialGradient(colors: [felt, deep], center: .center, startRadius: 40, endRadius: 800).ignoresSafeArea())
         .tint(gold)
+        .overlay(alignment: .bottom) {
+            if cell != nil { calculator }
+        }
         .overlay {
             if showWinner {
                 WinnerView(names: winners.map { $0.name }.joined(separator: " & "),
@@ -121,6 +126,7 @@ struct BoardView: View {
         }
         .onChange(of: isComplete) { done in
             showWinner = done
+            if done { cell = nil; input = "" }
             if done { Fanfare.play() }
         }
         .sheet(item: $panel) { which in
@@ -135,10 +141,9 @@ struct BoardView: View {
                 newGame()
             }
         }
-        .onChange(of: focus) { next in
-            save()
+        .onChange(of: players.count) { _ in
+            cell = nil
             input = ""
-            cell = next
         }
         .onChange(of: players) { value in
             UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: "board")
@@ -244,41 +249,114 @@ struct BoardView: View {
     func scoreCell(_ p: Int, _ row: Int, _ width: CGFloat) -> some View {
         let marked = players[p].marks.contains(row)
         let this = Cell(player: p, row: row)
-        let shown = players[p].text(row)
-        let text = Binding<String>(
-            get: { focus == this ? input : shown },
-            set: { if focus == this { input = $0 } })
-        return TextField(shown, text: text)
-            .focused($focus, equals: this)
-            .keyboardType(.numbersAndPunctuation)
-            .autocorrectionDisabled()
-            .onSubmit { focus = nil }
-            .multilineTextAlignment(.center)
+        let active = cell == this
+        return Text(active && !input.isEmpty ? input : players[p].text(row))
             .font(.system(size: 22, weight: .semibold, design: .rounded))
             .monospacedDigit()
             .foregroundColor(marked ? Color.orange : ivory)
             .frame(width: width, height: 44)
-            .background(focus == this ? gold.opacity(0.3) : Color.clear)
+            .background(active ? gold.opacity(0.3) : Color.clear)
             .overlay(Rectangle().fill(gold.opacity(0.18)).frame(width: 1), alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { select(this) }
     }
 
-    var editBar: some View {
-        VStack(spacing: 6) {
-            quickScores { value in
-                input = value
-                focus = nil      // angka langsung disimpan
-            }
-            HStack(spacing: 12) {
-                Text("Ketik total").font(.footnote)
+    func select(_ next: Cell) {
+        guard next != cell else { return }
+        // tutup keyboard nama jika masih terbuka
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        save()          // simpan ketikan di kotak sebelumnya
+        input = ""
+        cell = next
+    }
+
+    func closeCalculator(saving: Bool) {
+        if saving { save() }
+        input = ""
+        cell = nil
+    }
+
+    var quickValues: [Int] { (1...8).map { -$0 } + Array(1...18) }
+
+    // Kalkulator melayang, bisa digeser lewat judulnya
+    var calculator: some View {
+        VStack(spacing: 8) {
+            HStack {
+                if let c = cell, c.player < players.count {
+                    Text("\(players[c.player].name) · baris \(c.row + 1)").font(.headline)
+                }
                 Spacer()
-                Button("Tanda ×") { toggleMark() }
-                Button("Kosongkan") { clear(); input = ""; focus = nil }
-                Button("Selesai") { focus = nil }
+                Text(input.isEmpty ? "0" : input)
+                    .font(.system(size: 30, weight: .heavy, design: .rounded))
+                    .foregroundColor(gold)
+                Button { closeCalculator(saving: false) } label: { Image(systemName: "xmark") }
             }
-            .padding(.horizontal)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(coordinateSpace: .global)
+                .onChanged { drag = CGSize(width: dragStart.width + $0.translation.width,
+                                           height: dragStart.height + $0.translation.height) }
+                .onEnded { _ in dragStart = drag })
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 5) {
+                ForEach(quickValues, id: \.self) { n in
+                    key(n > 0 ? "+\(n)" : "\(n)", height: 32,
+                        color: n > 0 ? Color.green.opacity(0.3) : Color.red.opacity(0.35)) {
+                        input = n > 0 ? "+\(n)" : "\(n)"
+                        closeCalculator(saving: true)
+                    }
+                }
+            }
+
+            Divider()
+
+            ForEach([["1", "2", "3", "+"], ["4", "5", "6", "−"], ["7", "8", "9", "⌫"]], id: \.self) { line in
+                HStack(spacing: 6) {
+                    ForEach(line, id: \.self) { label in
+                        key(label) { press(label) }
+                    }
+                }
+            }
+            HStack(spacing: 6) {
+                key("×") { save(); input = ""; toggleMark() }
+                key("0") { press("0") }
+                key("Hapus") { clear(); closeCalculator(saving: false) }
+                key("OK", color: gold.opacity(0.6)) { closeCalculator(saving: true) }
+            }
         }
-        .buttonStyle(.bordered)
-        .padding(.vertical, 6)
+        .padding(12)
+        .frame(maxWidth: 360)
+        .background(deep)
+        .cornerRadius(18)
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(gold, lineWidth: 1.5))
+        .shadow(radius: 12)
+        .padding(8)
+        .offset(drag)
+    }
+
+    func key(_ label: String, height: CGFloat = 40, color: Color = Color.white.opacity(0.12),
+             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                .frame(maxWidth: .infinity, minHeight: height)
+                .background(color)
+                .cornerRadius(8)
+        }
+        .buttonStyle(.plain)
+    }
+
+    func press(_ label: String) {
+        var sign = input.hasPrefix("+") || input.hasPrefix("-") ? String(input.prefix(1)) : ""
+        var digits = String(input.dropFirst(sign.count))
+        switch label {
+        case "+": sign = "+"
+        case "−": sign = "-"
+        case "⌫":
+            if digits.isEmpty { sign = "" } else { digits.removeLast() }
+        default:
+            if digits.count < 6 { digits += label }
+        }
+        input = sign + digits
     }
 
     // Tombol cepat: -1 sampai -8 dan +1 sampai +18
@@ -382,7 +460,7 @@ extension BoardView {
     }
     func newGame() {
         input = ""
-        focus = nil
+        cell = nil
         snapshot()
         if let first = winners.first, rank(first) == "1" {
             let score = first.total(first.moves.count - 1)
