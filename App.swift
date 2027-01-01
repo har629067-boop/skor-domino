@@ -1,6 +1,5 @@
 import SwiftUI
 import AVFoundation
-import Charts
 
 @main
 struct DominoApp: App {
@@ -23,6 +22,15 @@ struct Player: Identifiable, Codable, Equatable {
         guard row < moves.count else { return "" }
         let value = moves[row] == nil ? "–" : "\(total(row))"
         return marks.contains(row) ? value + " ×" : value
+    }
+}
+
+extension String {
+    // Membuang simbol kartu yang tersimpan di nama
+    var withoutSuits: String {
+        let suits: Set<Unicode.Scalar> = ["♠", "♥", "♦", "♣", "♤", "♡", "♢", "♧", "🃏", "\u{FE0F}"]
+        let kept = String.UnicodeScalarView(unicodeScalars.filter { !suits.contains($0) })
+        return String(kept).trimmingCharacters(in: .whitespaces)
     }
 }
 
@@ -52,7 +60,11 @@ struct BoardView: View {
     static func load() -> [Player] {
         if let data = UserDefaults.standard.data(forKey: "board"),
            let saved = try? JSONDecoder().decode([Player].self, from: data) {
-            return saved
+            return saved.map { player in
+                var clean = player
+                clean.name = player.name.withoutSuits
+                return clean
+            }
         }
         return (1...6).map { Player(name: "P\($0)") }
     }
@@ -76,11 +88,8 @@ struct BoardView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 0) {
             toolbar
             actions
-            }
-            .background(chartBackground)
             GeometryReader { geo in
                 let width = max(84, (geo.size.width - 52) / CGFloat(players.count))
                 ScrollView(.horizontal) {
@@ -91,13 +100,13 @@ struct BoardView: View {
                                 ForEach(0..<rows, id: \.self) { line($0, width) }
                             }
                         }
-                        if focus != nil { editBar.frame(width: geo.size.width) }
                         footer(width)
                     }
                     .frame(height: geo.size.height)
                 }
             }
             .id(themeChoice)
+            if focus != nil { editBar }
         }
         .foregroundColor(ivory)
         .background(RadialGradient(colors: [felt, deep], center: .center, startRadius: 40, endRadius: 800).ignoresSafeArea())
@@ -138,7 +147,7 @@ struct BoardView: View {
 
     var toolbar: some View {
         VStack(spacing: 8) {
-        HStack(spacing: 16) {
+        HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Tris Yongka Joker")
                     .font(.system(.title, design: .serif).bold())
@@ -149,9 +158,9 @@ struct BoardView: View {
             VStack(alignment: .trailing, spacing: 8) {
                 Button("Game baru") { confirmReset = true }
                 HStack(spacing: 8) {
-                    Button { undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                    Button { undo() } label: { Image(systemName: "arrow.counterclockwise") }
                         .disabled(undoStack.isEmpty)
-                    Button { redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                    Button { redo() } label: { Image(systemName: "arrow.clockwise") }
                         .disabled(redoStack.isEmpty)
                 }
             }
@@ -254,16 +263,44 @@ struct BoardView: View {
     }
 
     var editBar: some View {
-        HStack(spacing: 12) {
-            Text("Ketik -15, +15, atau total").font(.footnote)
-            Spacer()
-            Button("Tanda ×") { toggleMark() }
-            Button("Kosongkan") { clear(); input = ""; focus = nil }
-            Button("Selesai") { focus = nil }
+        VStack(spacing: 6) {
+            quickScores { value in
+                input = value
+                focus = nil      // angka langsung disimpan
+            }
+            HStack(spacing: 12) {
+                Text("Ketik total").font(.footnote)
+                Spacer()
+                Button("Tanda ×") { toggleMark() }
+                Button("Kosongkan") { clear(); input = ""; focus = nil }
+                Button("Selesai") { focus = nil }
+            }
+            .padding(.horizontal)
         }
         .buttonStyle(.bordered)
-        .padding(.horizontal)
         .padding(.vertical, 6)
+    }
+
+    // Tombol cepat: -1 sampai -8 dan +1 sampai +18
+    func quickScores(_ pick: @escaping (String) -> Void) -> some View {
+        VStack(spacing: 6) {
+            scoreRow((1...8).map { "-\($0)" }, pick)
+            scoreRow((1...18).map { "+\($0)" }, pick)
+        }
+    }
+
+    func scoreRow(_ values: [String], _ pick: @escaping (String) -> Void) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(values, id: \.self) { value in
+                    Button { pick(value) } label: {
+                        Text(value).monospacedDigit().frame(minWidth: 26)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .padding(.horizontal)
+        }
     }
 
     func footer(_ width: CGFloat) -> some View {
@@ -317,7 +354,8 @@ struct BoardView: View {
 extension BoardView {
     static func loadMatches() -> [Match] {
         guard let data = UserDefaults.standard.data(forKey: "matches") else { return [] }
-        return (try? JSONDecoder().decode([Match].self, from: data)) ?? []
+        let saved = (try? JSONDecoder().decode([Match].self, from: data)) ?? []
+        return saved.map { Match(date: $0.date, winners: $0.winners.map { $0.withoutSuits }, score: $0.score) }
     }
     func storeMatches() {
         UserDefaults.standard.set(try? JSONEncoder().encode(matches), forKey: "matches")
@@ -373,16 +411,19 @@ extension BoardView {
     var roundEditor: some View {
         NavigationStack {
             List(players) { player in
-                HStack {
-                    Text(player.name).bold()
-                    Spacer()
-                    Text("\(player.total(player.moves.count - 1))").foregroundColor(.secondary)
-                    TextField("0", text: Binding(
-                        get: { roundInput[player.id] ?? "" },
-                        set: { roundInput[player.id] = $0 }))
-                        .keyboardType(.numbersAndPunctuation)
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 90)
+                VStack(spacing: 8) {
+                    HStack {
+                        Text(player.name).bold()
+                        Spacer()
+                        Text("\(player.total(player.moves.count - 1))").foregroundColor(.secondary)
+                        TextField("0", text: Binding(
+                            get: { roundInput[player.id] ?? "" },
+                            set: { roundInput[player.id] = $0 }))
+                            .keyboardType(.numbersAndPunctuation)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 90)
+                    }
+                    quickScores { roundInput[player.id] = $0 }
                 }
             }
             .navigationTitle("Ronde \(usedRows + 1)")
@@ -403,22 +444,6 @@ extension BoardView {
             players[i].moves.append(min(100_000, max(-100_000, value)))
         }
         panel = nil
-    }
-
-    var chartBackground: some View {
-        Chart {
-            ForEach(players) { player in
-                ForEach(0..<player.moves.count, id: \.self) { row in
-                    LineMark(x: .value("Baris", row + 1), y: .value("Total", player.total(row)))
-                        .foregroundStyle(by: .value("Pemain", player.name))
-                }
-            }
-        }
-        .chartXAxis(.hidden)
-        .chartYAxis(.hidden)
-        .chartLegend(.hidden)
-        .opacity(0.35)
-        .allowsHitTesting(false)
     }
 
     var historyView: some View {
