@@ -28,9 +28,9 @@ struct Player: Identifiable, Codable, Equatable {
 
 struct Match: Codable { var date: Date; var winners: [String]; var score: Int }
 struct Snapshot { var players: [Player]; var matches: [Match] }
-enum Panel: Identifiable { case cell, round, chart, history; var id: Self { self } }
+enum Panel: Identifiable { case round, history; var id: Self { self } }
 
-struct Cell { var player: Int; var row: Int }
+struct Cell: Hashable { var player: Int; var row: Int }
 
 let themeNames = ["Biru", "Hijau felt", "Hitam emas"]
 var theme: Int { min(2, max(0, UserDefaults.standard.integer(forKey: "theme"))) }
@@ -41,11 +41,11 @@ var gold: Color { [rgb(0.55, 0.78, 1.00), rgb(0.85, 0.70, 0.38), rgb(0.95, 0.76,
 let ivory = Color(red: 0.96, green: 0.97, blue: 0.99)
 let medals = ["1": rgb(1.00, 0.82, 0.30), "2": rgb(0.80, 0.83, 0.87), "3": rgb(0.86, 0.60, 0.38)]
 let crimson = Color(red: 0.78, green: 0.14, blue: 0.20)
-let suits = ["\u{2660}\u{FE0E}", "\u{2665}\u{FE0E}", "\u{2663}\u{FE0E}", "\u{2666}\u{FE0E}"]
 
 struct BoardView: View {
     @State private var players = BoardView.load()
     @State private var cell: Cell?
+    @FocusState private var focus: Cell?
     @State private var input = ""
     @State private var confirmReset = false
 
@@ -60,6 +60,7 @@ struct BoardView: View {
     @State private var showWinner = false
     @State private var panel: Panel?
     @State private var undoStack: [Snapshot] = []
+    @State private var redoStack: [Snapshot] = []
     @State private var roundInput: [UUID: String] = [:]
     @State private var matches = BoardView.loadMatches()
     @AppStorage("theme") private var themeChoice = 0
@@ -75,8 +76,11 @@ struct BoardView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            VStack(spacing: 0) {
             toolbar
             actions
+            }
+            .background(chartBackground)
             GeometryReader { geo in
                 let width = max(84, (geo.size.width - 52) / CGFloat(players.count))
                 ScrollView(.horizontal) {
@@ -87,6 +91,7 @@ struct BoardView: View {
                                 ForEach(0..<rows, id: \.self) { line($0, width) }
                             }
                         }
+                        if focus != nil { editBar.frame(width: geo.size.width) }
                         footer(width)
                     }
                     .frame(height: geo.size.height)
@@ -111,9 +116,7 @@ struct BoardView: View {
         }
         .sheet(item: $panel) { which in
             switch which {
-            case .cell: cellEditor
             case .round: roundEditor
-            case .chart: chartView
             case .history: historyView
             }
         }
@@ -122,6 +125,11 @@ struct BoardView: View {
             Button("Hapus angka", role: .destructive) {
                 newGame()
             }
+        }
+        .onChange(of: focus) { next in
+            save()
+            input = ""
+            cell = next
         }
         .onChange(of: players) { value in
             UserDefaults.standard.set(try? JSONEncoder().encode(value), forKey: "board")
@@ -138,8 +146,16 @@ struct BoardView: View {
                 Text("Papan skor").font(.subheadline).opacity(0.7)
             }
             Spacer()
-            Button("Game baru") { confirmReset = true }
-                .buttonStyle(.bordered)
+            VStack(alignment: .trailing, spacing: 8) {
+                Button("Game baru") { confirmReset = true }
+                HStack(spacing: 8) {
+                    Button { undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .disabled(undoStack.isEmpty)
+                    Button { redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                        .disabled(redoStack.isEmpty)
+                }
+            }
+            .buttonStyle(.bordered)
         }
         HStack(spacing: 24) {
             Stepper("\(players.count) pemain", onIncrement: {
@@ -171,9 +187,6 @@ struct BoardView: View {
     }
 
     func playerCard(_ player: Binding<Player>) -> some View {
-        let i = players.firstIndex { $0.id == player.wrappedValue.id } ?? 0
-        let suit = suits[i % 4]
-        let color = i % 2 == 1 ? crimson : deep
         let place = rank(player.wrappedValue)
         return VStack(spacing: 2) {
             Text(place == "1" ? "👑" : " ")
@@ -182,7 +195,6 @@ struct BoardView: View {
             Text(place)
                 .font(.system(size: 28, weight: .heavy, design: .serif))
                 .foregroundColor(place == "1" ? crimson : deep)
-            Text(suit).font(.title2).foregroundColor(color)
             TextField("Nama", text: player.name)
                 .font(.headline)
                 .textInputAutocapitalization(.characters)
@@ -222,19 +234,36 @@ struct BoardView: View {
 
     func scoreCell(_ p: Int, _ row: Int, _ width: CGFloat) -> some View {
         let marked = players[p].marks.contains(row)
-        return Button {
-            input = ""
-            cell = Cell(player: p, row: row)
-            panel = .cell
-        } label: {
-            Text(players[p].text(row))
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundColor(marked ? Color.orange : ivory)
-                .frame(width: width, height: 44)
-                .contentShape(Rectangle())
-                .overlay(Rectangle().fill(gold.opacity(0.18)).frame(width: 1), alignment: .leading)
+        let this = Cell(player: p, row: row)
+        let shown = players[p].text(row)
+        let text = Binding<String>(
+            get: { focus == this ? input : shown },
+            set: { if focus == this { input = $0 } })
+        return TextField(shown, text: text)
+            .focused($focus, equals: this)
+            .keyboardType(.numbersAndPunctuation)
+            .autocorrectionDisabled()
+            .onSubmit { focus = nil }
+            .multilineTextAlignment(.center)
+            .font(.system(size: 22, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .foregroundColor(marked ? Color.orange : ivory)
+            .frame(width: width, height: 44)
+            .background(focus == this ? gold.opacity(0.3) : Color.clear)
+            .overlay(Rectangle().fill(gold.opacity(0.18)).frame(width: 1), alignment: .leading)
+    }
+
+    var editBar: some View {
+        HStack(spacing: 12) {
+            Text("Ketik -15, +15, atau total").font(.footnote)
+            Spacer()
+            Button("Tanda ×") { toggleMark() }
+            Button("Kosongkan") { clear(); input = ""; focus = nil }
+            Button("Selesai") { focus = nil }
         }
+        .buttonStyle(.bordered)
+        .padding(.horizontal)
+        .padding(.vertical, 6)
     }
 
     func footer(_ width: CGFloat) -> some View {
@@ -253,18 +282,13 @@ struct BoardView: View {
         .cornerRadius(12)
     }
 
-    var title: String {
-        guard let c = cell, c.player < players.count else { return "" }
-        return "\(players[c.player].name), baris \(c.row + 1)"
-    }
-
     func pad(_ c: Cell) {
         while players[c.player].moves.count <= c.row { players[c.player].moves.append(nil) }
     }
 
     func save() {
         let text = input.replacingOccurrences(of: " ", with: "")
-        guard let c = cell, let value = Int(text), abs(value) <= 100_000 else { return }
+        guard let c = cell, c.player < players.count, let value = Int(text), abs(value) <= 100_000 else { return }
         snapshot()
         pad(c)
         let relative = text.hasPrefix("+") || text.hasPrefix("-")
@@ -299,16 +323,28 @@ extension BoardView {
         UserDefaults.standard.set(try? JSONEncoder().encode(matches), forKey: "matches")
     }
     func snapshot() {
+        redoStack = []
         undoStack.append(Snapshot(players: players, matches: matches))
         if undoStack.count > 50 { undoStack.removeFirst() }
     }
     func undo() {
         guard let last = undoStack.popLast() else { return }
-        players = last.players
-        matches = last.matches
+        redoStack.append(Snapshot(players: players, matches: matches))
+        restore(last)
+    }
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(Snapshot(players: players, matches: matches))
+        restore(next)
+    }
+    func restore(_ shot: Snapshot) {
+        players = shot.players
+        matches = shot.matches
         storeMatches()
     }
     func newGame() {
+        input = ""
+        focus = nil
         snapshot()
         if let first = winners.first, rank(first) == "1" {
             let score = first.total(first.moves.count - 1)
@@ -323,8 +359,6 @@ extension BoardView {
             HStack(spacing: 10) {
                 Button("Isi ronde") { roundInput = [:]; panel = .round }
                     .buttonStyle(.borderedProminent)
-                Button("Undo") { undo() }.disabled(undoStack.isEmpty)
-                Button("Grafik") { panel = .chart }
                 Button("Riwayat") { panel = .history }
                 Picker("Tema", selection: $themeChoice) {
                     ForEach(0..<3, id: \.self) { Text(themeNames[$0]).tag($0) }
@@ -334,32 +368,6 @@ extension BoardView {
             .padding(.horizontal)
         }
         .padding(.bottom, 8)
-    }
-
-    var cellEditor: some View {
-        VStack(spacing: 16) {
-            Text(title).font(.title2.bold())
-            TextField("25, +5, atau -3", text: $input)
-                .keyboardType(.numbersAndPunctuation)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { save(); panel = nil }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 10) {
-                ForEach(["+1", "+2", "+5", "+10", "-1", "-2", "-5", "-10"], id: \.self) { quick in
-                    Button { input = quick; save(); panel = nil } label: {
-                        Text(quick).font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                }
-            }
-            HStack(spacing: 12) {
-                Button("Simpan") { save(); panel = nil }.buttonStyle(.borderedProminent)
-                Button("Tanda ×") { toggleMark(); panel = nil }
-                Button("Kosongkan", role: .destructive) { clear(); panel = nil }
-                Button("Batal") { panel = nil }
-            }
-            Spacer()
-        }
-        .buttonStyle(.bordered)
-        .padding()
     }
 
     var roundEditor: some View {
@@ -397,20 +405,20 @@ extension BoardView {
         panel = nil
     }
 
-    var chartView: some View {
-        VStack {
-            Text("Perkembangan skor").font(.title2.bold())
-            Chart {
-                ForEach(players) { player in
-                    ForEach(0..<player.moves.count, id: \.self) { row in
-                        LineMark(x: .value("Baris", row + 1), y: .value("Total", player.total(row)))
-                            .foregroundStyle(by: .value("Pemain", player.name))
-                    }
+    var chartBackground: some View {
+        Chart {
+            ForEach(players) { player in
+                ForEach(0..<player.moves.count, id: \.self) { row in
+                    LineMark(x: .value("Baris", row + 1), y: .value("Total", player.total(row)))
+                        .foregroundStyle(by: .value("Pemain", player.name))
                 }
             }
-            Button("Tutup") { panel = nil }.buttonStyle(.bordered)
         }
-        .padding()
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+        .chartLegend(.hidden)
+        .opacity(0.35)
+        .allowsHitTesting(false)
     }
 
     var historyView: some View {
